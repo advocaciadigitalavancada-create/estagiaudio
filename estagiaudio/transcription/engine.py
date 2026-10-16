@@ -7,8 +7,14 @@ multilingual transcription, automatic language detection, and word timestamps.
 """
 
 import os
+import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+
+# Suppress Hugging Face Hub Windows symlink warnings for clean CLI/Web logs
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+warnings.filterwarnings("ignore", message=".*huggingface_hub.*symlinks.*")
 
 try:
     from faster_whisper import WhisperModel
@@ -17,6 +23,9 @@ except ImportError:
 
 from estagiaudio.models import TranscriptionMetadata, WordTimestamp
 from estagiaudio.transcription.timestamp import extract_all_word_timestamps
+
+# In-memory cache of loaded WhisperModel instances keyed by runtime parameters
+_MODEL_CACHE: Dict[Tuple[Any, ...], Any] = {}
 
 
 SUPPORTED_MODELS = [
@@ -123,12 +132,24 @@ class FasterWhisperTranscriber:
         return self._model
 
     def _load_model(self) -> Any:
-        """Instantiates the underlying WhisperModel."""
+        """Instantiates or retrieves from cache the underlying WhisperModel."""
         if WhisperModel is None:
             raise RuntimeError(
                 "faster-whisper is not installed. Please install faster-whisper to use STT."
             )
-        return WhisperModel(
+        cache_key = (
+            id(WhisperModel),
+            self.model_size,
+            self.resolved_device,
+            self.resolved_compute_type,
+            self.cpu_threads,
+            self.config.download_root,
+            self.config.local_files_only,
+        )
+        if cache_key in _MODEL_CACHE:
+            return _MODEL_CACHE[cache_key]
+
+        instance = WhisperModel(
             model_size_or_path=self.model_size,
             device=self.resolved_device,
             compute_type=self.resolved_compute_type,
@@ -136,6 +157,8 @@ class FasterWhisperTranscriber:
             download_root=self.config.download_root,
             local_files_only=self.config.local_files_only,
         )
+        _MODEL_CACHE[cache_key] = instance
+        return instance
 
     def transcribe(
         self,
@@ -149,12 +172,14 @@ class FasterWhisperTranscriber:
         vad_parameters: Optional[Dict[str, Any]] = None,
         word_timestamps: bool = True,
         initial_prompt: Optional[str] = (
-            "Transcrição de audiência e atos processuais em português brasileiro. "
+            "Transcrição em português brasileiro com pontuação clara. "
             "Termos: art., §, inc., CPP, CP, CPC, STJ, STF, juiz, promotor, advogado, "
-            "audiência de custódia, flagrante, habeas corpus, SisbaJud, Renajud, SEEU, BNMP."
+            "audiência de custódia, flagrante, habeas corpus, SisbaJud, BacenJud, Renajud, "
+            "SEEU, BNMP, honorários, boletim de ocorrência, B.O., Conselho Tutelar, IPTU, "
+            "rescisão, Florianópolis, Joinville, Balneário Camboriú, Itajaí."
         ),
         condition_on_previous_text: bool = False,
-        repetition_penalty: float = 1.2,
+        repetition_penalty: float = 1.0,
         no_repeat_ngram_size: int = 4,
         apply_sanitizer: bool = True,
         apply_legal_normalization: bool = True,
@@ -163,27 +188,6 @@ class FasterWhisperTranscriber:
         """
         Transcribes an audio file into word-level timestamps, raw text, and metadata.
         Configured by default with anti-hallucination and repetition loop prevention.
-
-        Args:
-            audio_path: Path to normalized audio file or audio ndarray.
-            language: Spoken language ISO code ('pt' by default, None or 'auto' for detection).
-            task: STT task ('transcribe' or 'translate').
-            beam_size: Beam search width (default: 5).
-            best_of: Number of candidate sequences (default: 5).
-            temperature: Sampling temperature or temperature fallback list.
-            vad_filter: Enable Silero VAD pre-filtering.
-            vad_parameters: Custom VAD configuration parameters.
-            word_timestamps: Extract precise word timestamps (mandatory for Estagiaúdio).
-            initial_prompt: Contextual priming prompt with legal vocabulary.
-            condition_on_previous_text: Condition generation on prior context (False prevents cascading loops).
-            repetition_penalty: Penalizes repetitive tokens (default: 1.2).
-            no_repeat_ngram_size: Prevents repeating n-grams of specified size (default: 4).
-            apply_sanitizer: Apply post-processing sanitizer against phantom hallucinations and loops.
-            apply_legal_normalization: Apply deterministic legal terms normalization.
-            **kwargs: Extra arguments passed to faster_whisper transcribe.
-
-        Returns:
-            Tuple of (words: List[WordTimestamp], raw_text: str, metadata: TranscriptionMetadata).
         """
         # Validate path if string or Path
         if isinstance(audio_path, (str, Path)):
@@ -200,25 +204,36 @@ class FasterWhisperTranscriber:
             target_lang = None
 
         default_vad_params = {
-            "threshold": 0.5,
+            "threshold": 0.45,
             "min_silence_duration_ms": 500,
-            "speech_pad_ms": 200,
+            "speech_pad_ms": 250,
         }
         if vad_parameters:
             default_vad_params.update(vad_parameters)
+
+        # Use multi-temperature fallback tuple when default 0.0 is passed so CTranslate2
+        # automatically escapes high-compression / low-logprob decoder loops
+        effective_temperature: Union[float, List[float], Tuple[float, ...]] = (
+            (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+            if (isinstance(temperature, (int, float)) and float(temperature) == 0.0)
+            else temperature
+        )
 
         transcribe_kwargs: Dict[str, Any] = {
             "language": target_lang,
             "task": task,
             "beam_size": beam_size,
             "best_of": best_of,
-            "temperature": temperature,
+            "temperature": effective_temperature,
             "vad_filter": vad_filter,
             "vad_parameters": default_vad_params if vad_filter else None,
             "word_timestamps": word_timestamps,
             "condition_on_previous_text": condition_on_previous_text,
             "repetition_penalty": repetition_penalty,
             "no_repeat_ngram_size": no_repeat_ngram_size,
+            "compression_ratio_threshold": 2.2,
+            "log_prob_threshold": -1.0,
+            "no_speech_threshold": 0.6,
         }
         if initial_prompt:
             transcribe_kwargs["initial_prompt"] = initial_prompt

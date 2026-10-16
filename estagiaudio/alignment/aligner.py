@@ -132,12 +132,25 @@ class SpeechAligner:
 
             block_start = current_words[0].start
             block_end = max(block_start, current_words[-1].end)
-            
-            # Reconstruct text cleanly preserving token spacing
-            tokens = []
+
+            # Reconstruct text cleanly preserving hyphenated/numeric sub-tokens
+            raw_tokens: List[str] = []
             for w in current_words:
-                tokens.append(w.original if w.original else w.word)
-            text_str = " ".join(t.strip() for t in tokens if t.strip())
+                tok = (w.original if w.original else w.word).strip()
+                if not tok:
+                    continue
+                if raw_tokens and (
+                    tok.startswith("-")
+                    or tok in {",", ".", ";", ":", "!", "?"}
+                    or (len(tok) >= 2 and tok[0] in {".", ","} and tok[1].isdigit())
+                ):
+                    raw_tokens[-1] = raw_tokens[-1] + tok
+                else:
+                    raw_tokens.append(tok)
+
+            text_str = " ".join(raw_tokens)
+            from estagiaudio.transcription.legal_normalizer import normalize_legal_text
+            text_str = normalize_legal_text(text_str)
 
             blocks.append(
                 DialogueBlock(

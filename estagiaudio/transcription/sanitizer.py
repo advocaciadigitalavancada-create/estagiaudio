@@ -98,39 +98,122 @@ def sanitize_transcription_text(text: str) -> str:
     return text.strip()
 
 
+def _clean_token(word_str: str) -> str:
+    """Normalizes a word token for case-insensitive alphanumeric comparison."""
+    return re.sub(r"[^\w]", "", word_str.lower(), flags=re.UNICODE)
+
+
+def remove_phantom_word_timestamps(words: List[WordTimestamp]) -> List[WordTimestamp]:
+    """
+    Removes sequences of WordTimestamp tokens matching known Whisper phantom phrases
+    (e.g. 'Obrigado por assistir', 'Legendas pela comunidade').
+    """
+    if not words:
+        return []
+
+    phantom_token_sequences = [
+        ["obrigado", "por", "assistir"],
+        ["obrigada", "por", "assistir"],
+        ["legendas", "pela", "comunidade"],
+        ["legenda", "pela", "comunidade"],
+        ["inscrevase", "no", "canal"],
+        ["inscreva", "se", "no", "canal"],
+        ["deixe", "o", "seu", "like"],
+        ["compartilhe", "este", "vídeo"],
+        ["compartilhe", "este", "video"],
+        ["thanks", "for", "watching"],
+        ["thank", "you", "for", "watching"],
+        ["subscribe", "to", "the", "channel"],
+    ]
+
+    cleaned_tokens = [_clean_token(w.word) for w in words]
+    n_words = len(words)
+    keep_mask = [True] * n_words
+
+    for seq in phantom_token_sequences:
+        seq_len = len(seq)
+        if n_words < seq_len:
+            continue
+        for i in range(n_words - seq_len + 1):
+            if cleaned_tokens[i : i + seq_len] == seq:
+                for k in range(i, i + seq_len):
+                    keep_mask[k] = False
+
+    return [w for w, keep in zip(words, keep_mask) if keep]
+
+
+def prune_word_timestamp_loops(
+    words: List[WordTimestamp],
+    max_repeats: int = 3,
+) -> List[WordTimestamp]:
+    """
+    Detects and prunes consecutive n-gram repetition loops (n = 1..6 words)
+    directly on the WordTimestamp stream.
+    When an extreme decoder collapse loop is detected (count >= 6 consecutive repeats),
+    collapses the hallucinated loop to a single occurrence.
+    """
+    if not words or len(words) <= max_repeats:
+        return list(words)
+
+    current_words = list(words)
+
+    for n in range(1, 7):
+        if len(current_words) <= max_repeats * n:
+            continue
+
+        i = 0
+        new_words: List[WordTimestamp] = []
+        modified = False
+        norm_tokens = [_clean_token(w.word) for w in current_words]
+
+        while i < len(current_words):
+            if i + n <= len(current_words):
+                ngram_norm = norm_tokens[i : i + n]
+                if all(tok != "" for tok in ngram_norm):
+                    count = 1
+                    curr = i + n
+                    while curr + n <= len(current_words):
+                        if norm_tokens[curr : curr + n] == ngram_norm:
+                            count += 1
+                            curr += n
+                        else:
+                            break
+
+                    if count > max_repeats:
+                        modified = True
+                        # Extreme decoder loop (>= 6 repeats, e.g. 80x 'ele contou' or 150x 'É.')
+                        # collapses to 1 occurrence; mild repetition keeps max_repeats.
+                        keep_count = 1 if count >= 6 else max_repeats
+                        for r in range(keep_count):
+                            new_words.extend(current_words[i + r * n : i + (r + 1) * n])
+                        i = curr
+                        continue
+
+            new_words.append(current_words[i])
+            i += 1
+
+        if modified:
+            current_words = new_words
+
+    return current_words
+
+
 def sanitize_words_and_text(
     words: List[WordTimestamp],
-    raw_text: str
+    raw_text: str,
 ) -> Tuple[List[WordTimestamp], str]:
     """
     Sanitizes both the list of WordTimestamp tokens and the raw_text string.
-    Filters out consecutive repeating tokens in word list if loop occurred.
+    Filters out phantom phrases and consecutive repeating n-gram loops (1 to 6 words)
+    in both the word stream and raw text.
     """
     sanitized_text = sanitize_transcription_text(raw_text)
-    
+
     if not words:
         return [], sanitized_text
 
-    # Filter word tokens that repeat indefinitely
-    cleaned_words: List[WordTimestamp] = []
-    
-    # 1-gram repetition guard on word stream
-    repeat_count = 0
-    last_word_clean = ""
-
-    for w in words:
-        w_clean = re.sub(r"[^\w]", "", w.word.lower())
-        if not w_clean:
-            cleaned_words.append(w)
-            continue
-
-        if w_clean == last_word_clean:
-            repeat_count += 1
-            if repeat_count <= 3:
-                cleaned_words.append(w)
-        else:
-            repeat_count = 1
-            last_word_clean = w_clean
-            cleaned_words.append(w)
+    cleaned_words = remove_phantom_word_timestamps(words)
+    cleaned_words = prune_word_timestamp_loops(cleaned_words, max_repeats=3)
 
     return cleaned_words, sanitized_text
+
