@@ -105,7 +105,7 @@ def run_watcher(
                     speakers=speakers if speakers > 0 else None,
                     language=language,
                     output_dir=OUTPUT_DIR,
-                    formats=["all"],
+                    formats=["docx", "pdf", "txt", "json"],
                     device=device,
                     verbose=True
                 )

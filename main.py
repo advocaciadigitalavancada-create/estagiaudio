@@ -192,7 +192,16 @@ def process_file(
         output_dir.mkdir(parents=True, exist_ok=True)
         base_name = file_path.stem
 
+        expanded_formats: List[str] = []
         for fmt in formats:
+            if fmt == "all":
+                for sub_fmt in ("docx", "pdf", "txt", "json"):
+                    if sub_fmt not in expanded_formats:
+                        expanded_formats.append(sub_fmt)
+            elif fmt not in expanded_formats:
+                expanded_formats.append(fmt)
+
+        for fmt in expanded_formats:
             out_file = output_dir / f"{base_name}.{fmt}"
             if fmt == "docx":
                 export_docx(result, out_file)
@@ -211,6 +220,9 @@ def process_file(
     except Exception as exc:
         print(f"\n[ERRO] Falha ao processar '{file_path.name}': {exc}", file=sys.stderr)
         return False
+    finally:
+        import shutil
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def main(args_list: Optional[List[str]] = None) -> int:
@@ -236,11 +248,14 @@ def main(args_list: Optional[List[str]] = None) -> int:
             return 1
         files_to_process.append(input_path)
     elif input_path.is_dir():
-        for child in input_path.rglob("*"):
+        scanning_concluidos = input_path.name.lower() == "concluidos"
+        for child in sorted(input_path.rglob("*")):
+            if not scanning_concluidos and "concluidos" in [p.lower() for p in child.parts]:
+                continue
             if child.is_file() and child.suffix.lower() in SUPPORTED_MEDIA_EXTS:
                 files_to_process.append(child)
         if not files_to_process:
-            print(f"[ERRO] Nenhum arquivo de midia compativel encontrado em '{args.input}'.", file=sys.stderr)
+            print(f"[ERRO] Nenhum arquivo de midia compativel encontrado em '{raw_input}'.", file=sys.stderr)
             return 1
 
     # Resolve export formats
