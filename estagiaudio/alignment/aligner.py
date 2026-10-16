@@ -87,18 +87,33 @@ class SpeechAligner:
             assigned.append((w, best_speaker))
 
         # 3. Speech turn inertia smoothing:
-        # An isolated 1-word flip between same-speaker context without a pause is an artifact.
-        if len(assigned) >= 3:
-            for i in range(1, len(assigned) - 1):
-                prev_w, prev_spk = assigned[i - 1]
-                curr_w, curr_spk = assigned[i]
-                next_w, next_spk = assigned[i + 1]
+        # Short islands of 1 to 3 words surrounded by the same speaker without a pause
+        # or sentence-ending punctuation are boundary overlap artifacts.
+        n_assigned = len(assigned)
+        if n_assigned >= 3:
+            for island_len in (1, 2, 3):
+                if n_assigned < island_len + 2:
+                    continue
+                i = 1
+                while i <= n_assigned - island_len - 1:
+                    prev_w, prev_spk = assigned[i - 1]
+                    next_w, next_spk = assigned[i + island_len]
+                    island_spks = [assigned[i + k][1] for k in range(island_len)]
 
-                if prev_spk == next_spk and curr_spk != prev_spk:
-                    pause_before = max(0.0, curr_w.start - prev_w.end)
-                    pause_after = max(0.0, next_w.start - curr_w.end)
-                    if pause_before < 0.4 and pause_after < 0.4:
-                        assigned[i] = (curr_w, prev_spk)
+                    if prev_spk == next_spk and any(s != prev_spk for s in island_spks):
+                        first_island_w = assigned[i][0]
+                        last_island_w = assigned[i + island_len - 1][0]
+                        pause_before = max(0.0, first_island_w.start - prev_w.end)
+                        pause_after = max(0.0, next_w.start - last_island_w.end)
+                        prev_ends_sentence = prev_w.word.strip().endswith((".", "?", "!"))
+
+                        max_pause = 0.40 if island_len == 1 else 0.30
+                        if pause_before < max_pause and pause_after < max_pause and (island_len == 1 or not prev_ends_sentence):
+                            for k in range(island_len):
+                                assigned[i + k] = (assigned[i + k][0], prev_spk)
+                            i += island_len
+                            continue
+                    i += 1
 
         return assigned
 

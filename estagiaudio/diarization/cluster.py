@@ -56,6 +56,33 @@ def compute_cosine_distance_matrix(embeddings: np.ndarray) -> np.ndarray:
     return dist.astype(np.float32)
 
 
+def _run_raw_ahc(
+    distance_matrix: np.ndarray,
+    n_clusters: int,
+    linkage: str = "average",
+) -> np.ndarray:
+    """Runs raw Agglomerative Hierarchical Clustering on a precomputed distance matrix."""
+    n_samples = distance_matrix.shape[0]
+    try:
+        from sklearn.cluster import AgglomerativeClustering
+        model = AgglomerativeClustering(
+            n_clusters=n_clusters,
+            metric="precomputed",
+            linkage=linkage,
+        )
+        return model.fit_predict(distance_matrix).astype(int)
+    except Exception:
+        try:
+            from scipy.cluster.hierarchy import fcluster, linkage as scipy_linkage
+            from scipy.spatial.distance import squareform
+            condensed = squareform(distance_matrix, checks=False)
+            Z = scipy_linkage(condensed, method=linkage)
+            labels = fcluster(Z, t=n_clusters, criterion="maxclust") - 1
+            return labels.astype(int)
+        except Exception:
+            return np.zeros(n_samples, dtype=int)
+
+
 def agglomerative_clustering(
     distance_matrix: np.ndarray,
     n_clusters: int,
@@ -63,6 +90,8 @@ def agglomerative_clustering(
 ) -> np.ndarray:
     """
     Performs Agglomerative Hierarchical Clustering (AHC) using a precomputed distance matrix.
+    Includes automatic outlier micro-cluster protection for multi-window recordings so
+    isolated coughs/breaths do not absorb a full speaker cluster slot.
 
     Args:
         distance_matrix: Precomputed pairwise distance matrix of shape (N, N).
@@ -82,27 +111,42 @@ def agglomerative_clustering(
     if n_clusters == n_samples:
         return np.arange(n_samples, dtype=int)
 
-    try:
-        from sklearn.cluster import AgglomerativeClustering
-        model = AgglomerativeClustering(
-            n_clusters=n_clusters,
-            metric="precomputed",
-            linkage=linkage,
-        )
-        labels = model.fit_predict(distance_matrix)
-        return labels.astype(int)
-    except Exception:
-        # SciPy fallback
-        try:
-            from scipy.cluster.hierarchy import fcluster, linkage as scipy_linkage
-            from scipy.spatial.distance import squareform
-            condensed = squareform(distance_matrix, checks=False)
-            Z = scipy_linkage(condensed, method=linkage)
-            labels = fcluster(Z, t=n_clusters, criterion="maxclust") - 1
-            return labels.astype(int)
-        except Exception:
-            # Fallback simple greedy k-means style partition
-            return np.zeros(n_samples, dtype=int)
+    labels = _run_raw_ahc(distance_matrix, n_clusters=n_clusters, linkage=linkage)
+
+    # Outlier micro-cluster recovery for recordings with enough windows (N >= 16)
+    # when target n_clusters is small (2..6) and raw AHC isolated 1-2 outlier noise frames
+    min_viable_size = max(2, int(0.04 * n_samples))
+    if n_samples >= 16 and 2 <= n_clusters <= 6:
+        counts = np.bincount(labels, minlength=n_clusters)
+        if np.min(counts) < min_viable_size and float(np.max(distance_matrix)) > 1e-4:
+            # Identify core inlier windows (excluding top 8% extreme acoustic outliers)
+            mean_dists = np.mean(distance_matrix, axis=1)
+            cutoff = np.percentile(mean_dists, 92.0)
+            inlier_mask = mean_dists <= cutoff
+            if np.sum(inlier_mask) >= max(n_clusters * 2, int(0.8 * n_samples)):
+                inlier_idx = np.where(inlier_mask)[0]
+                sub_dist = distance_matrix[np.ix_(inlier_idx, inlier_idx)]
+                inlier_labels = _run_raw_ahc(sub_dist, n_clusters=n_clusters, linkage="complete")
+
+                # Compute medoids of inlier clusters and assign outliers to nearest medoid
+                medoids = []
+                for c in range(n_clusters):
+                    members = inlier_idx[inlier_labels == c]
+                    if len(members) > 0:
+                        m_sub = distance_matrix[np.ix_(members, members)]
+                        medoids.append(members[int(np.argmin(np.sum(m_sub, axis=1)))])
+                    else:
+                        medoids.append(inlier_idx[0])
+
+                full_labels = np.zeros(n_samples, dtype=int)
+                full_labels[inlier_idx] = inlier_labels
+                outlier_idx = np.where(~inlier_mask)[0]
+                for o_idx in outlier_idx:
+                    dists_to_medoids = [float(distance_matrix[o_idx, m]) for m in medoids]
+                    full_labels[o_idx] = int(np.argmin(dists_to_medoids))
+                labels = full_labels
+
+    return labels.astype(int)
 
 
 def compute_silhouette_score(
@@ -111,13 +155,6 @@ def compute_silhouette_score(
 ) -> float:
     """
     Computes mean Silhouette score from a precomputed distance matrix.
-
-    Args:
-        distance_matrix: Pairwise distance matrix of shape (N, N).
-        labels: Cluster labels of shape (N,).
-
-    Returns:
-        Mean silhouette score in [-1.0, 1.0].
     """
     n_samples = len(labels)
     unique_labels = np.unique(labels)
@@ -199,12 +236,12 @@ def compute_medoid_separation(
 def estimate_optimal_speaker_count(
     distance_matrix: np.ndarray,
     max_k: int = 8,
-    separation_threshold: float = 0.20,
-    min_cluster_distance: float = 0.07,
+    separation_threshold: float = 0.25,
+    min_cluster_distance: float = 0.08,
 ) -> Tuple[int, np.ndarray]:
     """
     Estimates optimal speaker count K* via Silhouette score maximization
-    constrained by minimum physical cluster separation.
+    constrained by minimum physical cluster separation and cluster balance.
 
     Args:
         distance_matrix: Pairwise distance matrix of shape (N, N).
@@ -226,19 +263,28 @@ def estimate_optimal_speaker_count(
     best_k = 1
     best_score = -1.0
     best_labels = np.zeros(n_samples, dtype=int)
+    min_cluster_share = max(2, int(0.08 * n_samples)) if n_samples >= 10 else 1
 
     for k in range(2, test_max_k + 1):
         labels = agglomerative_clustering(distance_matrix, n_clusters=k)
+        counts = np.bincount(labels, minlength=k)
+        # Reject candidate K if any cluster is a tiny noise artifact
+        if np.min(counts) < min_cluster_share:
+            continue
+
         score = compute_silhouette_score(distance_matrix, labels)
         medoid_sep = compute_medoid_separation(distance_matrix, labels, k)
 
+        # Penalize unnecessary over-splitting so K=2 or K=3 is preferred over K=6+ on noisy speech
+        effective_score = score - 0.02 * (k - 2)
+
         # Enforce both acoustic distance separation and silhouette quality
-        if medoid_sep >= min_cluster_distance and score > best_score:
-            best_score = score
+        if medoid_sep >= min_cluster_distance and effective_score > best_score and score >= separation_threshold:
+            best_score = effective_score
             best_k = k
             best_labels = labels
 
-    if best_score < separation_threshold or best_k < 2:
+    if best_score < 0.0 or best_k < 2:
         return 1, np.zeros(n_samples, dtype=int)
 
     return best_k, best_labels
@@ -372,7 +418,8 @@ class OfflineDiarizer:
             _, raw_labels = estimate_optimal_speaker_count(
                 dist_matrix,
                 max_k=self.max_speakers,
-                separation_threshold=0.20,
+                separation_threshold=0.25,
+                min_cluster_distance=0.08,
             )
 
         # 5. Temporal Smoothing

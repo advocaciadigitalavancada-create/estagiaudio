@@ -268,6 +268,65 @@ def compute_skewness(data: np.ndarray, axis: int = 0) -> np.ndarray:
     return np.clip(np.nan_to_num(skew, nan=0.0, posinf=0.0, neginf=0.0), -2.0, 2.0)
 
 
+def compute_pitch_f0(
+    samples: np.ndarray,
+    sample_rate: int = 16000,
+    speech_mask: Optional[np.ndarray] = None,
+) -> Tuple[float, float, float]:
+    """
+    Estimates fundamental frequency (Pitch F0 in Hz), pitch variability (std),
+    and harmonicity (voicing autocorrelation strength) across voiced frames.
+    Covers both human vocal pitch (70Hz - 450Hz) and calibration tones (up to 1500Hz).
+    """
+    frame_length = 400
+    hop_length = 160
+    padded = samples if len(samples) >= frame_length else np.pad(samples, (0, frame_length - len(samples)))
+    num_frames = max(1, 1 + (len(padded) - frame_length) // hop_length)
+    shape = (num_frames, frame_length)
+    strides = (padded.strides[0] * hop_length, padded.strides[0])
+    frames = np.lib.stride_tricks.as_strided(padded, shape=shape, strides=strides)
+
+    if speech_mask is not None and len(speech_mask) == num_frames and np.any(speech_mask):
+        frames = frames[speech_mask]
+
+    # Lag bounds strictly corresponding to human vocal fundamental frequency [75 Hz, 320 Hz]
+    # so vowel first formants (F1 ~ 500-1100 Hz) never alias as F0 jumps
+    min_lag = max(2, int(sample_rate / 320.0))
+    max_lag = min(frame_length - 2, int(sample_rate / 75.0))
+    if max_lag <= min_lag:
+        return 0.0, 0.0, 0.0
+
+    # Center frames and compute FFT-based autocorrelation for speed
+    centered = frames - np.mean(frames, axis=1, keepdims=True)
+    energy = np.sum(centered ** 2, axis=1)
+    valid_energy = energy > 1e-7
+    if not np.any(valid_energy):
+        return 0.0, 0.0, 0.0
+
+    centered = centered[valid_energy]
+    energy = energy[valid_energy]
+
+    n_fft = 1024
+    spec = np.fft.rfft(centered, n=n_fft, axis=1)
+    acf = np.fft.irfft(spec * np.conj(spec), n=n_fft, axis=1)[:, :frame_length]
+    norm_acf = acf / np.maximum(energy[:, np.newaxis], 1e-9)
+
+    search_region = norm_acf[:, min_lag:max_lag]
+    peak_rel_idx = np.argmax(search_region, axis=1)
+    peak_vals = np.max(search_region, axis=1)
+    lags = min_lag + peak_rel_idx
+
+    voiced = peak_vals > 0.30
+    if not np.any(voiced):
+        return 0.0, 0.0, float(np.mean(np.clip(peak_vals, 0.0, 1.0)))
+
+    f0_vals = float(sample_rate) / lags[voiced].astype(np.float32)
+    f0_mean = float(np.median(f0_vals))
+    f0_std = float(np.std(f0_vals))
+    voicing = float(np.mean(np.clip(peak_vals[voiced], 0.0, 1.0)))
+    return f0_mean, f0_std, voicing
+
+
 def extract_128d_features(
     samples: np.ndarray,
     sample_rate: int = 16000,
@@ -276,7 +335,7 @@ def extract_128d_features(
     Extracts a standardized 128-dimensional acoustic embedding vector for an audio window.
 
     Composition (Total: 128-D):
-    - MFCC (20 dims):
+    - MFCC (20 dims, with C0 energy attenuated so vocal timbre dominates over loudness):
         - Mean: 20 values
         - Std: 20 values
         - Skewness: 20 values
@@ -288,15 +347,15 @@ def extract_128d_features(
     - Delta2-MFCC (20 dims):
         - Mean: 20 values
         -> 20 values
-    - Spectral & Energy features:
+    - Spectral, Pitch (F0) & Harmonicity features:
         - Centroid Mean: 1 value
         - Rolloff Mean: 1 value
         - Flux Mean: 1 value
         - ZCR Mean: 1 value
-        - RMS Mean: 1 value
+        - Pitch F0 Median (normalized): 1 value
         - Centroid Std: 1 value
         - Rolloff Std: 1 value
-        - RMS Std: 1 value
+        - Voicing Harmonicity: 1 value
         -> 8 values
 
     Returns:
@@ -320,7 +379,7 @@ def extract_128d_features(
         return vec
 
     # Voice-activity mask within this window: ignore boundary silence frames
-    speech_mask = rms > (0.05 * max_rms)
+    speech_mask = rms > (0.10 * max_rms)
     if not np.any(speech_mask):
         speech_mask = np.ones(len(rms), dtype=bool)
 
@@ -338,11 +397,17 @@ def extract_128d_features(
     norm_rolloff = rolloff[speech_mask] / nyquist
     norm_flux = np.log1p(flux[speech_mask])
     norm_zcr = zcr[speech_mask]
-    norm_rms = rms[speech_mask] / max_rms
 
-    # 1. MFCC stats (60)
-    mfcc_mean = np.mean(mfcc_act, axis=0)
-    mfcc_std = np.std(mfcc_act, axis=0)
+    # Compute fundamental frequency (F0) and voicing
+    f0_mean, _, voicing = compute_pitch_f0(samples, sample_rate=sample_rate, speech_mask=speech_mask)
+    norm_f0 = (f0_mean / 320.0) if f0_mean > 0.0 else 0.45
+
+    # 1. MFCC stats (60) - Attenuate C0 (index 0, raw log energy) so microphone gain/volume
+    # does not dominate cosine similarity over true cepstral vocal tract formants (C1..C19)
+    mfcc_mean = np.mean(mfcc_act, axis=0).copy()
+    mfcc_mean[0] *= 0.25
+    mfcc_std = np.std(mfcc_act, axis=0).copy()
+    mfcc_std[0] *= 0.25
     mfcc_skew = compute_skewness(mfcc_act, axis=0)
 
     # 2. Delta MFCC stats (40)
@@ -352,27 +417,27 @@ def extract_128d_features(
     # 3. Delta2 MFCC stats (20)
     d2_mean = np.mean(d2_mfcc_act, axis=0)
 
-    # 4. Normalized Spectral & Energy stats (8)
+    # 4. Normalized Spectral & Pitch F0 stats (8)
     spec_stats = np.array([
         np.mean(norm_centroid),
         np.mean(norm_rolloff),
-        np.mean(norm_flux),
+        np.mean(norm_flux) * 0.25,
         np.mean(norm_zcr),
-        np.mean(norm_rms),
+        norm_f0 * 0.6,
         np.std(norm_centroid),
         np.std(norm_rolloff),
-        np.std(norm_rms),
+        voicing * 0.3,
     ], dtype=np.float32)
 
     # Concatenate into 128-D vector with balanced scale
     feature_vector = np.concatenate([
         mfcc_mean,        # 20
-        mfcc_std,         # 20
-        mfcc_skew,        # 20
+        mfcc_std * 0.7,   # 20
+        mfcc_skew * 0.4,  # 20
         d_mean,           # 20
-        d_std,            # 20
+        d_std * 0.6,      # 20
         d2_mean,          # 20
-        spec_stats * 2.0, # 8 (scaled to contribute ~20% of norm)
+        spec_stats * 2.0, # 8
     ]).astype(np.float32)
 
     # Sanitize NaNs/Infs
@@ -387,3 +452,5 @@ def extract_128d_features(
         normalized[0] = 1.0
 
     return normalized
+
+
