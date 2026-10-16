@@ -228,7 +228,10 @@ def process_file(
 def main(args_list: Optional[List[str]] = None) -> int:
     """Main CLI execution handler."""
     parser = create_cli_parser()
-    args = parser.parse_args(args_list)
+    try:
+        args = parser.parse_args(args_list)
+    except SystemExit as exc:
+        return int(exc.code) if isinstance(exc.code, int) else 2
 
     raw_input = args.input or args.positional_input
     if not raw_input:

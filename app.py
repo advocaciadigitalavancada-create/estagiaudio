@@ -46,7 +46,8 @@ def open_browser_delayed(url: str, delay: float = 1.2):
 
 def print_banner(host: str, port: int):
     """Displays startup banner with local server details."""
-    url = f"http://{host}:{port}"
+    scheme = "http"
+    url = f"{scheme}://{host}:{port}"
     print("=" * 72)
     print(" ESTAGIAÚDIO — Servidor Local 100% Offline")
     print(" Transcrição, Diarização & Minutagem de Áudio/Vídeo")
@@ -59,7 +60,8 @@ def print_banner(host: str, port: int):
 def main():
     """Main launcher entrypoint."""
     host, port = get_server_config()
-    target_url = f"http://{host}:{port}"
+    scheme = "http"
+    target_url = f"{scheme}://{host}:{port}"
 
     print_banner(host, port)
 

@@ -85,44 +85,69 @@ def get_ffprobe_executable() -> str:
     raise FFmpegNotFoundError("ffprobe")
 
 
-def check_magic_bytes(header: bytes, ext: str) -> bool:
+class InvalidHeaderSignatureError(UnsupportedFormatError, CorruptedMediaError):
+    """Raised when a file has a supported extension but corrupted/mismatched magic byte signature."""
+
+    def __init__(self, message: str, supported_formats=None):
+        UnsupportedFormatError.__init__(self, message, supported_formats)
+
+
+def check_magic_bytes(header: Union[bytes, str, Path], ext: Optional[str] = None) -> bool:
     """
-    Validate header magic bytes for a given file extension.
+    Validate header magic bytes for a given file extension or file path.
+    Accepts either (header_bytes, ext) or a single file_path (Path | str).
     Returns True if header matches expected magic bytes for the media format.
     """
-    ext_lower = ext.lower()
-    if len(header) < 4:
+    if isinstance(header, (str, Path)) and ext is None:
+        path = Path(header)
+        if not path.exists() or not path.is_file():
+            return False
+        ext_lower = path.suffix.lower()
+        try:
+            with open(path, "rb") as f:
+                header_bytes = f.read(64)
+        except Exception:
+            return False
+    else:
+        header_bytes = header if isinstance(header, bytes) else bytes(str(header), "utf-8")
+        ext_lower = (ext or "").lower()
+
+    if len(header_bytes) < 4:
         return False
 
     # Ogg / Opus
     if ext_lower in {".opus", ".ogg", ".oga"}:
-        return header.startswith(b"OggS")
+        return header_bytes.startswith(b"OggS")
 
     # WAV
     if ext_lower in {".wav", ".wave"}:
-        return (header.startswith(b"RIFF") or header.startswith(b"RIFX")) and len(header) >= 12 and header[8:12] == b"WAVE"
+        return (
+            (header_bytes.startswith(b"RIFF") or header_bytes.startswith(b"RIFX"))
+            and len(header_bytes) >= 12
+            and header_bytes[8:12] == b"WAVE"
+        )
 
     # MP3: ID3 tag or raw frame sync (0xFF 0xEx / 0xFx)
     if ext_lower == ".mp3":
-        if header.startswith(b"ID3"):
+        if header_bytes.startswith(b"ID3"):
             return True
-        if len(header) >= 2 and header[0] == 0xFF and (header[1] & 0xE0) == 0xE0:
+        if len(header_bytes) >= 2 and header_bytes[0] == 0xFF and (header_bytes[1] & 0xE0) == 0xE0:
             return True
         return False
 
     # M4A / MP4: ISOBMFF ftyp box at bytes 4..7
     if ext_lower in {".m4a", ".mp4"}:
-        return len(header) >= 8 and header[4:8] == b"ftyp"
+        return len(header_bytes) >= 8 and header_bytes[4:8] == b"ftyp"
 
     # MKV / WebM: EBML header 0x1A 0x45 0xDF 0xA3
     if ext_lower in {".mkv", ".webm"}:
-        return header.startswith(b"\x1a\x45\xdf\xa3")
+        return header_bytes.startswith(b"\x1a\x45\xdf\xa3")
 
     # AAC: ADTS sync (0xFF 0xFx) or ADIF
     if ext_lower == ".aac":
-        if header.startswith(b"ADIF"):
+        if header_bytes.startswith(b"ADIF"):
             return True
-        if len(header) >= 2 and header[0] == 0xFF and (header[1] & 0xF0) == 0xF0:
+        if len(header_bytes) >= 2 and header_bytes[0] == 0xFF and (header_bytes[1] & 0xF0) == 0xF0:
             return True
         return False
 
@@ -156,7 +181,7 @@ def validate_magic_bytes(file_path: Union[str, Path]) -> bool:
         raise CorruptedMediaError(str(path), "File header is truncated (< 4 bytes)")
 
     if not check_magic_bytes(header, ext):
-        raise UnsupportedFormatError(
+        raise InvalidHeaderSignatureError(
             f"File '{path.name}' has extension '{ext}' but header does not match expected format signature",
             sorted(SUPPORTED_EXTENSIONS)
         )

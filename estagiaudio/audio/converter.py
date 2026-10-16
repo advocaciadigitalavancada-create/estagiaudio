@@ -174,7 +174,7 @@ def compute_sha256(file_path: Union[str, Path], chunk_size: int = 65536) -> str:
 def ingest_media(
     input_path: Union[str, Path],
     output_dir: Union[str, Path],
-    job_id: str,
+    job_id: Optional[str] = None,
     timeout_sec: int = 300
 ) -> IngestionResult:
     """
@@ -184,13 +184,21 @@ def ingest_media(
     3. Converts to normalized 16kHz mono WAV.
     4. Returns structured IngestionResult.
     """
+    import uuid
+    if not job_id:
+        job_id = str(uuid.uuid4())
+
     in_path = Path(input_path).resolve()
-    out_dir = Path(output_dir).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_target = Path(output_dir).resolve()
+    if out_target.suffix.lower() == ".wav":
+        out_target.parent.mkdir(parents=True, exist_ok=True)
+        wav_path = out_target
+    else:
+        out_target.mkdir(parents=True, exist_ok=True)
+        wav_path = out_target / f"{job_id}_16k.wav"
 
     metadata = probe_media(in_path)
     source_sha256 = compute_sha256(in_path)
-    wav_path = out_dir / f"{job_id}_16k.wav"
 
     convert_to_wav(in_path, wav_path, timeout_sec=timeout_sec)
 
