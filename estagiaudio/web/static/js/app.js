@@ -375,7 +375,68 @@
     }
   }
 
-  // 6. Transcript Container & Minutagem
+  // 6. Transcript Container, Search, Copy & Inline Block Editing
+  const transcriptSearch = document.getElementById("transcript-search");
+  const btnCopyTranscript = document.getElementById("btn-copy-transcript");
+  const copyTranscriptLabel = document.getElementById("copy-transcript-label");
+
+  if (transcriptSearch) {
+    transcriptSearch.addEventListener("input", () => {
+      filterTranscriptBlocks(transcriptSearch.value);
+    });
+  }
+
+  if (btnCopyTranscript) {
+    btnCopyTranscript.addEventListener("click", async () => {
+      if (!currentResult || !currentResult.dialogue) return;
+      const lines = currentResult.dialogue.map(
+        (b) => `${b.timestamp_display} ${b.speaker}: ${b.text}`
+      );
+      const fullText = lines.join("\n\n");
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(fullText);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = fullText;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+        }
+        if (copyTranscriptLabel) {
+          const orig = copyTranscriptLabel.textContent;
+          copyTranscriptLabel.textContent = "Copiado!";
+          setTimeout(() => {
+            copyTranscriptLabel.textContent = orig;
+          }, 2000);
+        }
+      } catch (e) {
+        showError("Não foi possível copiar automaticamente.");
+      }
+    });
+  }
+
+  function filterTranscriptBlocks(query) {
+    if (!transcriptContainer) return;
+    const normQuery = (query || "").trim().toLowerCase();
+    const cards = transcriptContainer.querySelectorAll(".dialogue-card");
+    cards.forEach((card) => {
+      if (!normQuery) {
+        card.style.display = "";
+        return;
+      }
+      const spk = (card.querySelector(".speaker-label")?.textContent || "").toLowerCase();
+      const txt = (card.querySelector(".dialogue-text")?.textContent || "").toLowerCase();
+      const ts = (card.querySelector(".timestamp-badge")?.textContent || "").toLowerCase();
+      if (spk.includes(normQuery) || txt.includes(normQuery) || ts.includes(normQuery)) {
+        card.style.display = "";
+      } else {
+        card.style.display = "none";
+      }
+    });
+  }
+
   function renderTranscript(dialogue) {
     if (!transcriptContainer) return;
     transcriptContainer.innerHTML = "";
@@ -394,13 +455,27 @@
 
       card.innerHTML = `
         <div class="dialogue-header">
-          <span class="timestamp-badge" data-start="${block.start}" title="Clique para reproduzir a partir deste ponto">
-            <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></svg>
-            ${escapeHtml(block.timestamp_display)}
-          </span>
-          <span class="speaker-label">${escapeHtml(block.speaker)}</span>
+          <div class="dialogue-header-left">
+            <span class="timestamp-badge" data-start="${block.start}" title="Clique para reproduzir a partir deste ponto">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></svg>
+              ${escapeHtml(block.timestamp_display)}
+            </span>
+            <span class="speaker-label">${escapeHtml(block.speaker)}</span>
+          </div>
+          <button type="button" class="btn-edit-block" data-idx="${idx}" title="Corrigir texto ou locutor deste bloco">Editar</button>
         </div>
-        <div class="dialogue-text">${escapeHtml(block.text)}</div>
+        <div class="dialogue-text" id="dialogue-text-${idx}">${escapeHtml(block.text)}</div>
+        <div class="dialogue-edit-panel" id="edit-panel-${idx}" style="display: none;">
+          <div class="dialogue-edit-row">
+            <label>Locutor:</label>
+            <input type="text" class="form-input edit-block-speaker" id="edit-spk-${idx}" value="${escapeHtml(block.speaker)}">
+          </div>
+          <textarea class="form-input edit-block-textarea" id="edit-txt-${idx}" rows="3">${escapeHtml(block.text)}</textarea>
+          <div class="dialogue-edit-actions">
+            <button type="button" class="btn btn-secondary btn-save-block" data-idx="${idx}">Salvar</button>
+            <button type="button" class="btn btn-secondary btn-cancel-block" data-idx="${idx}">Cancelar</button>
+          </div>
+        </div>
       `;
 
       transcriptContainer.appendChild(card);
@@ -418,6 +493,68 @@
         }
       });
     });
+
+    // Attach inline edit listeners
+    const editButtons = transcriptContainer.querySelectorAll(".btn-edit-block");
+    editButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = btn.getAttribute("data-idx");
+        const panel = document.getElementById(`edit-panel-${idx}`);
+        if (panel) {
+          panel.style.display = panel.style.display === "none" ? "flex" : "none";
+        }
+      });
+    });
+
+    const cancelButtons = transcriptContainer.querySelectorAll(".btn-cancel-block");
+    cancelButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = btn.getAttribute("data-idx");
+        const panel = document.getElementById(`edit-panel-${idx}`);
+        if (panel) panel.style.display = "none";
+      });
+    });
+
+    const saveButtons = transcriptContainer.querySelectorAll(".btn-save-block");
+    saveButtons.forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const idx = parseInt(btn.getAttribute("data-idx"), 10);
+        const spkInput = document.getElementById(`edit-spk-${idx}`);
+        const txtInput = document.getElementById(`edit-txt-${idx}`);
+        if (!spkInput || !txtInput || !currentJobId) return;
+
+        await performBlockEdit(idx, spkInput.value.trim(), txtInput.value.trim());
+      });
+    });
+
+    if (transcriptSearch && transcriptSearch.value) {
+      filterTranscriptBlocks(transcriptSearch.value);
+    }
+  }
+
+  async function performBlockEdit(blockIndex, newSpeaker, newText) {
+    if (!currentJobId) return;
+    try {
+      const response = await fetch("/api/edit-block", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          job_id: currentJobId,
+          block_index: blockIndex,
+          new_speaker: newSpeaker,
+          new_text: newText,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`Falha ao editar bloco: ${response.status}`);
+      }
+      const updatedResult = await response.json();
+      currentResult = updatedResult;
+      renderSpeakerManager(updatedResult.speakers);
+      renderTranscript(updatedResult.dialogue);
+    } catch (err) {
+      showError(err.message);
+    }
   }
 
   // 7. Synchronized Audio Player Controls

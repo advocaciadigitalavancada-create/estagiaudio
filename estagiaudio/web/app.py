@@ -79,6 +79,15 @@ class RenameSpeakerRequest(BaseModel):
     new_name: str = Field(..., description="New speaker name (e.g. 'Carlos')")
 
 
+class EditDialogueBlockRequest(BaseModel):
+    """Payload schema for editing a specific dialogue block's text and/or speaker."""
+    job_id: str = Field(..., description="Job identifier")
+    block_index: int = Field(..., ge=0, description="Zero-based index of the dialogue block")
+    new_text: Optional[str] = Field(None, description="Updated text for this dialogue block")
+    new_speaker: Optional[str] = Field(None, description="Updated speaker name for this dialogue block")
+
+
+
 # FastAPI Application Instance
 app = FastAPI(
     title="Estagiaúdio API",
@@ -327,6 +336,50 @@ def api_rename_speaker(req: RenameSpeakerRequest):
     for block in result.dialogue:
         if block.speaker == req.old_name:
             block.speaker = sanitized_name
+
+    # Recalculate speaker stats in case two speakers were merged into the same name
+    aligner = SpeechAligner()
+    result.speakers = aligner.calculate_speaker_stats(result.dialogue)
+    result.metadata.speakers_detected = max(1, len(result.speakers)) if result.dialogue else 0
+
+    return result.to_json_dict()
+
+
+@app.post("/api/edit-block")
+def api_edit_block(req: EditDialogueBlockRequest):
+    """
+    Edits the text and/or speaker of a single dialogue block and recalculates
+    speaker statistics and raw_text so exports reflect the manual corrections.
+    """
+    with _JOBS_LOCK:
+        job = JOBS.get(req.job_id)
+
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Job '{req.job_id}' não encontrado.")
+
+    if not job.result:
+        raise HTTPException(status_code=400, detail="O job ainda não possui resultado de transcrição.")
+
+    result = job.result
+    if req.block_index < 0 or req.block_index >= len(result.dialogue):
+        raise HTTPException(status_code=400, detail=f"Índice de bloco inválido: {req.block_index}.")
+
+    target_block = result.dialogue[req.block_index]
+
+    if req.new_text is not None:
+        cleaned_text = req.new_text.strip()
+        if cleaned_text:
+            target_block.text = html.escape(cleaned_text)
+
+    if req.new_speaker is not None:
+        cleaned_spk = req.new_speaker.strip()
+        if cleaned_spk:
+            target_block.speaker = html.escape(cleaned_spk)
+
+    aligner = SpeechAligner()
+    result.speakers = aligner.calculate_speaker_stats(result.dialogue)
+    result.metadata.speakers_detected = max(1, len(result.speakers)) if result.dialogue else 0
+    result.raw_text = " ".join(b.text for b in result.dialogue if b.text).strip()
 
     return result.to_json_dict()
 

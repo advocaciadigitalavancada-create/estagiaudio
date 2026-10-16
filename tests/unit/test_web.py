@@ -267,3 +267,32 @@ class TestAudioStreamingEndpoint:
     def test_stream_unknown_job_returns_404(self, client):
         response = client.get("/api/audio/unknown-job-id")
         assert response.status_code == 404
+
+
+class TestEditBlockEndpoint:
+    """Tests for POST /api/edit-block inline text and speaker editing."""
+
+    def test_edit_block_text_and_speaker_success(self, client, populated_job):
+        payload = {
+            "job_id": populated_job.job_id,
+            "block_index": 0,
+            "new_text": "Olá, Dr. Carlos Linzmeyer, audiência iniciada.",
+            "new_speaker": "Juiz Presidente",
+        }
+        response = client.post("/api/edit-block", json=payload)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["dialogue"][0]["text"] == "Olá, Dr. Carlos Linzmeyer, audiência iniciada."
+        assert data["dialogue"][0]["speaker"] == "Juiz Presidente"
+        assert data["speakers"][0]["speaker"] == "Juiz Presidente"
+        assert "audiência iniciada" in data["raw_text"]
+
+    def test_edit_block_invalid_index_returns_400(self, client, populated_job):
+        payload = {
+            "job_id": populated_job.job_id,
+            "block_index": 99,
+            "new_text": "Texto inválido",
+        }
+        response = client.post("/api/edit-block", json=payload)
+        assert response.status_code == 400
+

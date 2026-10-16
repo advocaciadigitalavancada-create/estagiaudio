@@ -860,3 +860,89 @@ body {
     justify-content: flex-end;
   }
 }
+
+/* Transcript Toolbar & Inline Block Editing */
+.transcript-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.transcript-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.transcript-search-input {
+  min-width: 220px;
+  padding: 0.45rem 0.75rem;
+  font-size: 0.85rem;
+}
+
+.dialogue-header {
+  justify-content: space-between;
+}
+
+.dialogue-header-left {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.btn-edit-block {
+  background: transparent;
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  padding: 0.2rem 0.55rem;
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.btn-edit-block:hover {
+  border-color: var(--primary);
+  color: var(--text-primary);
+}
+
+.dialogue-edit-panel {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.dialogue-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.825rem;
+  color: var(--text-secondary);
+}
+
+.edit-block-speaker {
+  max-width: 220px;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.85rem;
+}
+
+.edit-block-textarea {
+  width: 100%;
+  resize: vertical;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.dialogue-edit-actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
