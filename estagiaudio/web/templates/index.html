@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Estagiaúdio — Transcrição & Minutagem Offline</title>
+  <!-- 100% Offline Zero-CDN Stylesheet -->
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <!-- Header -->
+  <header class="header">
+    <div class="logo-group">
+      <svg class="logo-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+        <line x1="12" y1="19" x2="12" y2="23"/>
+        <line x1="8" y1="23" x2="16" y2="23"/>
+      </svg>
+      <h1 class="logo-title">Estagiaúdio</h1>
+    </div>
+    <span class="badge-offline">100% Offline & Seguro</span>
+  </header>
+
+  <!-- Main Container -->
+  <main class="container">
+    <!-- 1. Upload & Ingestion Card -->
+    <section class="card" id="upload-card">
+      <h2 class="card-title">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/>
+          <line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+        Entrada de Áudio ou Vídeo
+      </h2>
+
+      <div class="drop-zone" id="drop-zone">
+        <svg class="drop-zone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/>
+          <path d="M12 12v9"/>
+          <path d="m16 16-4-4-4 4"/>
+        </svg>
+        <p class="drop-zone-text">Arraste seu arquivo de áudio ou vídeo aqui</p>
+        <p class="drop-zone-hint">ou clique para selecionar (.opus, .ogg, .mp3, .wav, .m4a, .aac, .mp4, .mkv, .webm)</p>
+        <input type="file" id="file-input" style="display: none;" accept=".opus,.ogg,.mp3,.wav,.m4a,.aac,.mp4,.mkv,.webm,audio/*,video/*">
+      </div>
+
+      <!-- Selected File Info Bar -->
+      <div class="file-info-bar" id="file-info-bar">
+        <div class="file-info-details">
+          <svg class="file-info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 18V5l12-2v13"/>
+            <circle cx="6" cy="18" r="3"/>
+            <circle cx="18" cy="16" r="3"/>
+          </svg>
+          <div>
+            <div class="file-name" id="file-name-display">arquivo.mp3</div>
+            <div class="file-size" id="file-size-display">0 MB</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Configuration Grid -->
+      <div class="options-grid">
+        <div class="form-group">
+          <label class="form-label" for="model-select">Modelo Whisper</label>
+          <select class="form-select" id="model-select">
+            <option value="tiny">Tiny (Ultrarrápido, menor precisão)</option>
+            <option value="base" selected>Base (Equilibrado, recomendado)</option>
+            <option value="small">Small (Boa precisão)</option>
+            <option value="medium">Medium (Alta precisão)</option>
+            <option value="large-v3">Large-v3 (Máxima precisão)</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="speakers-input">Locutores (Diarização)</label>
+          <input type="number" class="form-input" id="speakers-input" min="0" max="10" value="0" placeholder="0 = Detecção Automática">
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="language-select">Idioma do Áudio</label>
+          <select class="form-select" id="language-select">
+            <option value="pt" selected>Português (pt)</option>
+            <option value="en">Inglês (en)</option>
+            <option value="es">Espanhol (es)</option>
+            <option value="auto">Auto-detectar</option>
+          </select>
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-primary" id="btn-transcribe" disabled>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="5 3 19 12 5 21 5 3"/>
+        </svg>
+        Iniciar Transcrição & Minutagem
+      </button>
+
+      <!-- Progress Section -->
+      <div class="progress-container" id="progress-section" style="margin-top: 1.5rem;">
+        <div class="progress-header">
+          <span class="progress-stage" id="job-stage">Processando...</span>
+          <span class="progress-percent" id="progress-percent">0%</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-bar" id="job-progress"></div>
+        </div>
+      </div>
+
+      <!-- Error Banner -->
+      <div class="error-banner" id="error-banner">
+        <strong>Atenção:</strong> <span id="error-message"></span>
+      </div>
+    </section>
+
+    <!-- 2. Synchronized Audio Player Section -->
+    <section class="card player-card" id="player-section">
+      <h2 class="card-title">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/>
+        </svg>
+        Player de Áudio Sincronizado
+      </h2>
+
+      <audio id="audio-element" preload="auto"></audio>
+
+      <div class="player-controls">
+        <div class="player-main-row">
+          <button type="button" class="btn-play-pause" id="btn-play-pause" aria-label="Reproduzir ou Pausar">
+            <svg id="icon-play" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <svg id="icon-pause" viewBox="0 0 24 24" fill="currentColor" style="display: none;"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+          </button>
+
+          <div class="timeline-container">
+            <input type="range" class="seek-bar" id="seek-bar" min="0" max="100" value="0" step="0.1">
+            <div class="time-row">
+              <span id="time-display">00:00:00 / 00:00:00</span>
+            </div>
+          </div>
+
+          <div class="speed-pills">
+            <button type="button" class="speed-btn" data-speed="0.5">0.5x</button>
+            <button type="button" class="speed-btn" data-speed="0.75">0.75x</button>
+            <button type="button" class="speed-btn active" data-speed="1.0">1.0x</button>
+            <button type="button" class="speed-btn" data-speed="1.25">1.25x</button>
+            <button type="button" class="speed-btn" data-speed="1.5">1.5x</button>
+            <button type="button" class="speed-btn" data-speed="2.0">2.0x</button>
+          </div>
+
+          <div class="volume-group">
+            <button type="button" class="btn btn-secondary" id="btn-mute" style="padding: 0.35rem;">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z"/></svg>
+            </button>
+            <input type="range" class="volume-bar" id="volume-bar" min="0" max="1" step="0.05" value="1">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2.5 Quick QA Spot-Check Section (Conferência por Amostragem) -->
+    <section class="card qa-section" id="qa-section" style="display: none;">
+      <h2 class="card-title">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/>
+          <path d="m9 12 2 2 4-4"/>
+        </svg>
+        Conferência Rápida por Amostragem (Spot-Check)
+      </h2>
+      <p class="qa-subtitle" style="font-size: 0.875rem; color: var(--text-secondary); margin-bottom: 1rem;">
+        Ouça amostras pontuais (Início, Meio, Fim e Trecho de Menor Confiança) para validar a coerência da transcrição antes da entrega.
+      </p>
+      <div class="qa-grid" id="qa-samples-container"></div>
+    </section>
+
+    <!-- 3. Speaker Manager Section -->
+    <section class="card speaker-manager-section" id="speaker-manager-section">
+      <h2 class="card-title">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+          <circle cx="9" cy="7" r="4"/>
+          <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+          <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+        </svg>
+        Gerenciador de Locutores
+      </h2>
+      <div class="speakers-grid" id="speaker-manager"></div>
+    </section>
+
+    <!-- 4. Transcript Container Section -->
+    <section class="card transcript-section" id="transcript-section">
+      <h2 class="card-title">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <line x1="16" y1="13" x2="8" y2="13"/>
+          <line x1="16" y1="17" x2="8" y2="17"/>
+          <polyline points="10 9 9 9 8 9"/>
+        </svg>
+        Transcrição com Minutagem Sincronizada
+      </h2>
+      <div class="transcript-list" id="transcript-container"></div>
+    </section>
+
+    <!-- 5. 1-Click Multi-Format Export Downloads -->
+    <section class="card export-section" id="export-section">
+      <h2 class="card-title">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        Exportar Documento (1-Clique)
+      </h2>
+      <div class="export-grid" id="export-actions">
+        <a id="btn-export-docx" class="btn-export docx" download>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          <span>Baixar .DOCX (Word)</span>
+        </a>
+        <a id="btn-export-pdf" class="btn-export pdf" download>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+          <span>Baixar .PDF (Relatório)</span>
+        </a>
+        <a id="btn-export-txt" class="btn-export txt" download>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span>Baixar .TXT (Texto Puro)</span>
+        </a>
+        <a id="btn-export-json" class="btn-export json" download>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span>Baixar .JSON (Técnico)</span>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <p>Estagiaúdio © 2026 — Transcrição, Diarização e Minutagem 100% Local & Offline.</p>
+  </footer>
+
+  <!-- 100% Offline Zero-CDN Script -->
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,74 @@
+# =====================================================================
+# Estagiaudio - Protecao Rigorosa de Dados Sensiveis e Privacidade (LGPD)
+# =====================================================================
+
+# Audios reais e gravacoes de clientes (NUNCA versionar)
+audios/*
+!audios/README.txt
+
+# Transcricoes, relatorios juridicos e capturas de reuniao geradas
+output/
+output/*
+*.mp3
+*.wav
+*.ogg
+*.m4a
+*.flac
+*.mp4
+*.mkv
+*.webm
+frame_meet*.jpg
+
+# Scripts utilitarios pessoais/locais com anotacoes internas
+gerar_audio.py
+ler_texto.py
+ouvir_clipboard.bat
+
+# Logs e estados internos de agentes/IA
+.agents/
+.gemini/
+
+# Ambiente Python, caches e artefatos de build
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.venv/
+venv/
+env/
+ENV/
+
+# Testes e cobertura
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# Atalhos do Windows e arquivos de sistema
+*.lnk
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Variaveis de ambiente e credenciais
+.env
+.env.*
+*.pem
+*.key
