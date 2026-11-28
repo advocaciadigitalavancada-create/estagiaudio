@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 from typing import List, Optional
 
+from estagiaudio.export.dispatcher import save_with_lock_fallback
 from estagiaudio.whatsapp.docx_ata_exporter import export_ata_docx
 from estagiaudio.whatsapp.pdf_ata_exporter import export_ata_pdf
 from estagiaudio.whatsapp.parser import (
@@ -54,14 +55,16 @@ def _save_with_fallback(
     target_path: Path,
     verbose: bool = False,
 ) -> Path:
-    try:
-        return export_fn(messages, transcriptions_map, metadata, target_path)
-    except (PermissionError, OSError):
-        fallback_path = target_path.with_name(f"{target_path.stem} (novo){target_path.suffix}")
-        res = export_fn(messages, transcriptions_map, metadata, fallback_path)
+    def _on_fallback(orig: Path, fb: Path) -> None:
         if verbose:
-            print(f"   [AVISO] '{target_path.name}' estava em uso. Salvo como: {fallback_path.name}")
-        return res
+            print(f"   [AVISO] '{orig.name}' estava em uso. Salvo como: {fb.name}")
+
+    res, _, _ = save_with_lock_fallback(
+        lambda p: export_fn(messages, transcriptions_map, metadata, p),
+        target_path,
+        on_fallback=_on_fallback,
+    )
+    return res
 
 
 def _process_resolved_chat(
