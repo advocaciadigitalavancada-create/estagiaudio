@@ -12,6 +12,7 @@ ICON_PATH = PROJECT_ROOT / "estagiaudio.ico"
 AUDIOS_DIR = PROJECT_ROOT / "audios"
 OUTPUT_DIR = PROJECT_ROOT / "output"
 BAT_DRAGDROP = PROJECT_ROOT / "transcrever_arraste_aqui.bat"
+DROP_HANDLER_PY = PROJECT_ROOT / "drop_handler.py"
 WATCHER_PY = PROJECT_ROOT / "watcher.py"
 
 def get_desktop_paths():
@@ -102,13 +103,16 @@ def main():
                     pass
 
         # Cria a única pasta/atalho: "Transcrever Audios"
+        # Usamos python.exe chamando drop_handler.py para contornar a limitação do Windows
+        # de repassar apenas 1 arquivo para arquivos .bat ao arrastar múltiplos arquivos.
         lnk_principal = d / "Transcrever Audios.lnk"
         create_shortcut(
             lnk_path=lnk_principal,
-            target_path=BAT_DRAGDROP,
+            target_path=Path(sys.executable),
+            arguments=f'"{str(DROP_HANDLER_PY)}"',
             icon_path=ICON_PATH,
             working_dir=PROJECT_ROOT,
-            description="Arraste arquivos de audio aqui ou abra com duplo clique"
+            description="Arraste múltiplos arquivos de áudio aqui ou abra com duplo clique"
         )
         print(f"Criado em {d.name}: {lnk_principal.name}")
 

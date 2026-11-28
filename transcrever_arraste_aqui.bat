@@ -21,19 +21,23 @@ echo.
 echo ======================================================================
 echo   ESTAGIAUDIO - Transcrevendo arquivos arrastados...
 echo ======================================================================
+echo.
 
 :loop
 if "%~1"=="" goto end
 echo.
 echo [PROCESSANDO] "%~1"
-python "%~dp0main.py" -i "%~1" -o "%~dp0output" -f all -v
+python "%~dp0main.py" -i "%~1" -o "%~dp0output" -m small -d auto -f all -v
 shift
 goto loop
 
 :end
+
 echo.
 echo ======================================================================
 echo   Transcricao concluida! Abrindo relatorios...
 echo ======================================================================
 explorer "%~dp0output"
-ping 127.0.0.1 -n 3 >nul
+echo.
+echo Pressione qualquer tecla para encerrar...
+pause >nul
