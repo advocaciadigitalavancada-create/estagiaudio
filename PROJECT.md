@@ -151,7 +151,10 @@ def export_json(result: TranscriptionResult, output_path: Path) -> Path: ...
 Estagiaudio/
 ├── estagiaudio/
 │   ├── __init__.py
+│   ├── constants.py                # Centralized media extensions, formats & MIME types
+│   ├── paths.py                    # Canonical project root & runtime directory paths
 │   ├── models.py                   # Pydantic core data schemas
+│   ├── pipeline.py                 # Shared ingestion -> STT -> diarization -> export pipeline
 │   ├── audio/
 │   │   ├── __init__.py
 │   │   ├── probe.py                # FFprobe metadata & magic byte validation
@@ -160,11 +163,13 @@ Estagiaudio/
 │   ├── transcription/
 │   │   ├── __init__.py
 │   │   ├── engine.py               # faster-whisper loader & transcriber
+│   │   ├── legal_normalizer.py     # Legal & phonetic text normalization
+│   │   ├── sanitizer.py            # Anti-hallucination & loop pruning
 │   │   └── timestamp.py            # Word-level timestamp extraction
 │   ├── diarization/
 │   │   ├── __init__.py
 │   │   ├── vad.py                  # Offline Voice Activity Detection
-│   │   ├── features.py             # 128-D MFCC / acoustic feature extractor
+│   │   ├── features.py             # 128-D MFCC + Pitch F0 acoustic feature extractor
 │   │   └── cluster.py              # Cosine Agglomerative Hierarchical Clustering
 │   ├── alignment/
 │   │   ├── __init__.py
@@ -172,24 +177,48 @@ Estagiaudio/
 │   │   └── minutagem.py            # [HH:MM:SS - HH:MM:SS] formatter
 │   ├── export/
 │   │   ├── __init__.py
+│   │   ├── dispatcher.py           # Unified format expansion, export dispatch & lock fallback
 │   │   ├── docx_exporter.py        # python-docx styled export
 │   │   ├── pdf_exporter.py         # ReportLab NumberedCanvas export
 │   │   ├── txt_exporter.py         # Plain text formatted export
 │   │   └── json_exporter.py        # Technical schema JSON export
+│   ├── quality/
+│   │   ├── __init__.py
+│   │   └── sampler.py              # QA spot-check sampler
+│   ├── whatsapp/
+│   │   ├── __init__.py
+│   │   ├── parser.py               # WhatsApp chat & ZIP extraction/parsing
+│   │   ├── transcriber.py          # Cached WhatsApp audio transcriber (Whisper/Gemini)
+│   │   ├── pipeline.py             # WhatsApp Ata orchestrator
+│   │   ├── docx_ata_exporter.py    # DOCX Ata exporter
+│   │   ├── pdf_ata_exporter.py     # PDF Ata exporter
+│   │   └── verifier.py             # Optional literalness audit
+│   ├── desktop/
+│   │   ├── __init__.py
+│   │   ├── launcher.py             # Uvicorn + browser opener logic
+│   │   ├── watcher.py              # Single-instance folder monitor
+│   │   ├── drop_handler.py         # Drag-and-drop & double-click handler
+│   │   └── shortcuts.py            # Windows Desktop/Startup .lnk generator
 │   └── web/
 │       ├── __init__.py
 │       ├── app.py                  # FastAPI application & REST endpoints
+│       ├── schemas.py              # Pydantic request schemas
+│       ├── jobs.py                 # Thread-safe JobRecord registry & mutations
+│       ├── streaming.py            # HTTP 206 Partial Content byte-range streaming
 │       ├── static/
 │       │   ├── css/style.css       # 100% offline CSS (system fonts, dark/light theme)
 │       │   └── js/app.js           # 100% offline JS (drag-drop, rename, player sync)
 │       └── templates/
 │           └── index.html          # Clean offline HTML5 template
 ├── tests/
-│   ├── e2e/                        # E2E Test Suite (Tiers 1-4)
+│   ├── e2e/                        # E2E Test Suite (Tiers 1-5)
 │   ├── unit/                       # Unit test suites per module
 │   └── conftest.py                 # Shared fixtures & test media generators
-├── main.py                         # Standalone CLI script
-├── app.py                          # Desktop launcher (Uvicorn + browser open)
+├── main.py                         # Thin CLI entrypoint
+├── app.py                          # Thin desktop web launcher entrypoint
+├── watcher.py                      # Thin folder watcher entrypoint
+├── drop_handler.py                 # Thin drag-and-drop entrypoint
+├── criar_atalhos.py                # Thin Windows shortcut creator entrypoint
 ├── requirements.txt                # Python dependencies
 ├── PROJECT.md                      # Project blueprint & milestones
 └── TEST_INFRA.md                   # E2E Test infrastructure specification

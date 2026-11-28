@@ -82,13 +82,21 @@ python main.py -i "caminho/da/audiencia.mp4" -m small -s 2 -o ./output -f all
 | `-d, --device` | Dispositivo de execução (`cpu`, `cuda`, `auto`) | `cpu` |
 | `-v, --verbose` | Exibe o progresso detalhado etapa por etapa no terminal | `False` |
 
-### 3. Monitor Automático de Pasta (`watcher.py`)
+### 3. Monitor Automático de Pasta (`watcher.py` / `estagiaudio/desktop/`)
 
 ```bash
 python watcher.py
 ```
 
-Monitora continuamente a pasta `./audios`. Qualquer áudio salvo ou arrastado para `./audios` é automaticamente transcrito, exportado em `.docx`, `.pdf`, `.txt` e `.json` dentro de `./output` e movido para `./audios/concluidos`.
+Monitora continuamente a pasta `./audios`. Qualquer áudio salvo ou arrastado para `./audios` é automaticamente transcrito, exportado em `.docx`, `.pdf`, `.txt` e `.json` dentro de `./output` e movido para `./audios/concluidos` (ou `./audios/erros` após falhas repetidas). Também é possível arrastar múltiplos arquivos diretamente sobre o atalho criado por `python criar_atalhos.py` (`drop_handler.py`).
+
+### 4. Geração de Ata de WhatsApp (`--whatsapp` / `estagiaudio/whatsapp/`)
+
+```bash
+python main.py -i "caminho/conversa_whatsapp.zip" --whatsapp -o ./output
+```
+
+Extrai a conversa e os áudios referenciados de um arquivo `.zip` ou pasta exportada do WhatsApp e gera a Ata formatada em `.docx` e `.pdf`.
 
 ---
 
