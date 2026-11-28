@@ -72,3 +72,6 @@ Desktop.ini
 .env.*
 *.pem
 *.key
+
+# Locks locais de execucao
+.watcher.lock
