@@ -36,6 +36,8 @@ from estagiaudio.export.txt_exporter import export_txt
 from estagiaudio.models import TranscriptionMetadata, TranscriptionResult
 from estagiaudio.transcription.engine import FasterWhisperTranscriber
 from estagiaudio.transcription.timestamp import extract_all_word_timestamps
+from estagiaudio.whatsapp.parser import is_whatsapp_zip
+from estagiaudio.whatsapp.pipeline import process_whatsapp_input
 
 SUPPORTED_MEDIA_EXTS = {".opus", ".ogg", ".mp3", ".wav", ".m4a", ".aac", ".mp4", ".mkv", ".webm"}
 
@@ -96,6 +98,28 @@ def create_cli_parser() -> argparse.ArgumentParser:
         "-v", "--verbose",
         action="store_true",
         help="Ativar saída detalhada no console.",
+    )
+    parser.add_argument(
+        "--whatsapp",
+        action="store_true",
+        help="Processa pasta ou arquivo .zip exportado do WhatsApp gerando Ata DOCX.",
+    )
+    parser.add_argument(
+        "--engine",
+        default="whisper",
+        choices=["whisper", "gemini"],
+        help="Motor de transcrição para áudios no modo WhatsApp (padrão: whisper).",
+    )
+    parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="Executa auditoria de literalidade nos áudios da Ata (requer GEMINI_API_KEY).",
+    )
+    parser.add_argument(
+        "--verify-percent",
+        type=int,
+        default=25,
+        help="Percentual de áudios de maior risco para auditoria (padrão: 25).",
     )
 
     orig_parse_args = parser.parse_args
@@ -203,16 +227,33 @@ def process_file(
 
         for fmt in expanded_formats:
             out_file = output_dir / f"{base_name}.{fmt}"
-            if fmt == "docx":
-                export_docx(result, out_file)
-            elif fmt == "pdf":
-                export_pdf(result, out_file)
-            elif fmt == "txt":
-                export_txt(result, out_file)
-            elif fmt == "json":
-                export_json(result, out_file)
-            if verbose:
-                print(f"  [OK] Gerado: {out_file.name}")
+            try:
+                if fmt == "docx":
+                    export_docx(result, out_file)
+                elif fmt == "pdf":
+                    export_pdf(result, out_file)
+                elif fmt == "txt":
+                    export_txt(result, out_file)
+                elif fmt == "json":
+                    export_json(result, out_file)
+                if verbose:
+                    print(f"  [OK] Gerado: {out_file.name}")
+            except (PermissionError, OSError) as e:
+                # Se o arquivo estiver aberto no Acrobat/Word ou travado pelo OneDrive, salva com sufixo
+                fallback_file = output_dir / f"{base_name} (novo).{fmt}"
+                try:
+                    if fmt == "docx":
+                        export_docx(result, fallback_file)
+                    elif fmt == "pdf":
+                        export_pdf(result, fallback_file)
+                    elif fmt == "txt":
+                        export_txt(result, fallback_file)
+                    elif fmt == "json":
+                        export_json(result, fallback_file)
+                    if verbose:
+                        print(f"  [AVISO] '{out_file.name}' estava aberto em outro aplicativo. Salvo como: {fallback_file.name}")
+                except Exception as inner_e:
+                    print(f"  [AVISO] Falha ao gravar '{out_file.name}' (arquivo em uso): {inner_e}", file=sys.stderr)
 
         print(f"\n[OK] Concluido com sucesso: {file_path.name} -> {len(result.dialogue)} blocos de fala, {len(result.speakers)} locutores.")
         return True
@@ -233,41 +274,94 @@ def main(args_list: Optional[List[str]] = None) -> int:
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else 2
 
-    raw_input = args.input or args.positional_input
-    if not raw_input:
-        print("[ERRO] É necessário especificar um arquivo ou diretório de entrada com -i/--input ou argumento posicional.", file=sys.stderr)
+    raw_inputs = []
+    if args.input:
+        raw_inputs.extend(args.input if isinstance(args.input, list) else [args.input])
+    if args.positional_input:
+        raw_inputs.extend(args.positional_input if isinstance(args.positional_input, list) else [args.positional_input])
+
+    if not raw_inputs:
+        print("[ERRO] É necessário especificar um ou mais arquivos ou diretórios de entrada com -i/--input ou argumentos posicionais.", file=sys.stderr)
         return 1
 
-    input_path = Path(raw_input)
-    if not input_path.exists():
-        print(f"[ERRO] O arquivo ou diretorio de entrada '{raw_input}' nao existe.", file=sys.stderr)
-        return 1
-
-    # Resolve target files
+    # Resolve target files and WhatsApp archives/folders
     files_to_process: List[Path] = []
-    if input_path.is_file():
-        if input_path.suffix.lower() not in SUPPORTED_MEDIA_EXTS:
-            print(f"[ERRO] Formato '{input_path.suffix}' nao suportado. Formatos suportados: {', '.join(sorted(SUPPORTED_MEDIA_EXTS))}", file=sys.stderr)
-            return 1
-        files_to_process.append(input_path)
-    elif input_path.is_dir():
-        scanning_concluidos = input_path.name.lower() == "concluidos"
-        for child in sorted(input_path.rglob("*")):
-            if not scanning_concluidos and "concluidos" in [p.lower() for p in child.parts]:
+    whatsapp_inputs: List[Path] = []
+    for item in raw_inputs:
+        input_path = Path(item)
+        if not input_path.exists():
+            print(f"[AVISO] O caminho '{item}' não existe. Ignorando.", file=sys.stderr)
+            continue
+        if args.whatsapp or (input_path.is_file() and input_path.suffix.lower() == ".zip" and is_whatsapp_zip(input_path)):
+            if input_path not in whatsapp_inputs:
+                whatsapp_inputs.append(input_path)
+            continue
+        if input_path.is_file():
+            if input_path.suffix.lower() not in SUPPORTED_MEDIA_EXTS:
+                print(f"[AVISO] Formato '{input_path.suffix}' não suportado para '{input_path.name}'.", file=sys.stderr)
                 continue
-            if child.is_file() and child.suffix.lower() in SUPPORTED_MEDIA_EXTS:
-                files_to_process.append(child)
-        if not files_to_process:
-            print(f"[ERRO] Nenhum arquivo de midia compativel encontrado em '{raw_input}'.", file=sys.stderr)
-            return 1
+            if input_path not in files_to_process:
+                files_to_process.append(input_path)
+        elif input_path.is_dir():
+            scanning_concluidos = input_path.name.lower() == "concluidos"
+            for child in sorted(input_path.rglob("*")):
+                if not scanning_concluidos and "concluidos" in [p.lower() for p in child.parts]:
+                    continue
+                if child.is_file() and child.suffix.lower() in SUPPORTED_MEDIA_EXTS:
+                    if child not in files_to_process:
+                        files_to_process.append(child)
+
+    if not files_to_process and not whatsapp_inputs:
+        print("[ERRO] Nenhum arquivo de mídia compatível encontrado para transcrição.", file=sys.stderr)
+        return 1
+
+    output_dir = Path(args.output_dir)
+    whatsapp_docs: List[Path] = []
+    whatsapp_failed = False
+
+    if whatsapp_inputs:
+        if args.format == "docx":
+            whatsapp_formats = ["docx"]
+        elif args.format == "pdf":
+            whatsapp_formats = ["pdf"]
+        else:
+            whatsapp_formats = ["docx", "pdf"]
+
+        print("=" * 70)
+        print(" ESTAGIAUDIO - Geracao de Ata de WhatsApp")
+        print(f" Entradas WhatsApp: {len(whatsapp_inputs)} | Motor: {args.engine} | Modelo: {args.model}")
+        print(f" Formatos: {', '.join(whatsapp_formats)} -> {output_dir.resolve()}")
+        print("=" * 70)
+
+        for w_input in whatsapp_inputs:
+            docs = process_whatsapp_input(
+                input_path=w_input,
+                output_dir=output_dir,
+                engine=args.engine,
+                model_size=args.model,
+                language=args.language,
+                device=args.device,
+                verify=args.verify,
+                verify_percent=args.verify_percent,
+                verbose=args.verbose,
+                formats=whatsapp_formats,
+            )
+            if not docs:
+                whatsapp_failed = True
+            whatsapp_docs.extend(docs)
+
+    if not files_to_process:
+        if whatsapp_docs and not whatsapp_failed:
+            print(f"\n[SUCESSO] {len(whatsapp_docs)} Ata(s) de WhatsApp gerada(s) com sucesso!")
+            return 0
+        print("[ERRO] Nenhuma Ata de WhatsApp pôde ser gerada.", file=sys.stderr)
+        return 1
 
     # Resolve export formats
     if args.format == "all":
         target_formats = ["docx", "pdf", "txt", "json"]
     else:
         target_formats = [args.format]
-
-    output_dir = Path(args.output_dir)
 
     print("=" * 70)
     print(" ESTAGIAUDIO - Transcricao & Minutagem Offline")
@@ -291,7 +385,7 @@ def main(args_list: Optional[List[str]] = None) -> int:
         if ok:
             success_count += 1
 
-    if success_count == len(files_to_process):
+    if success_count == len(files_to_process) and not whatsapp_failed:
         print(f"\n[SUCESSO] Todos os {success_count} arquivos foram processados com sucesso!")
         return 0
     else:
